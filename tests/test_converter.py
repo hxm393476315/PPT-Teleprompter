@@ -1,0 +1,165 @@
+"""提词 PPT 转换引擎与本地 HTTP 接口测试。"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import threading
+import zipfile
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib import request
+
+from pptx import Presentation
+from pptx.util import Inches
+
+from app import TeleprompterHandler
+from core.converter import (
+    ConversionOptions,
+    calculate_font_size,
+    convert_file,
+    count_click_effects,
+    inject_click_placeholders,
+)
+
+
+def _create_sample_pptx(path: Path) -> Path:
+    """构造测试用演讲者 PPT：含短备注、超长备注、空备注以及单击动画。"""
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    blank = prs.slide_layouts[6]
+
+    # 第 1 页：短备注 + 3 次单击动画
+    s1 = prs.slides.add_slide(blank)
+    s1.notes_slide.notes_text_frame.text = "大家好，欢迎来到今天的发布会。"
+    inject_click_placeholders(s1, 3)
+
+    # 第 2 页：无备注 + 1 次单击动画
+    s2 = prs.slides.add_slide(blank)
+    inject_click_placeholders(s2, 1)
+
+    # 第 3 页：超长备注 + 无动画
+    s3 = prs.slides.add_slide(blank)
+    long_text = "\n".join(
+        [f"第 {i} 段演讲词：这里是一段比较长的现场提词内容，用于验证字号自动缩小功能是否能正常生效。" for i in range(1, 14)]
+    )
+    s3.notes_slide.notes_text_frame.text = long_text
+
+    prs.save(str(path))
+    return path
+
+
+def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> None:
+    src = _create_sample_pptx(tmp_path / "speaker.pptx")
+    out = tmp_path / "teleprompter.pptx"
+
+    res = convert_file(src, out)
+
+    assert res.total_slides == 3
+    assert res.notes_slides == 2
+    assert res.animated_slides == 2
+    assert res.total_clicks == 4
+    assert out.exists()
+
+    out_prs = Presentation(str(out))
+    assert len(out_prs.slides) == 3
+
+    # 验证每页单击动画次数与原 PPT 1:1 一致
+    assert count_click_effects(out_prs.slides[0]) == 3
+    assert count_click_effects(out_prs.slides[1]) == 1
+    assert count_click_effects(out_prs.slides[2]) == 0
+
+    # 验证提词文本内容
+    s1_texts = [sh.text_frame.text for sh in out_prs.slides[0].shapes if sh.has_text_frame]
+    assert any("欢迎来到今天的发布会" in t for t in s1_texts)
+    assert any("P1 / 3" in t for t in s1_texts)
+
+    s2_texts = [sh.text_frame.text for sh in out_prs.slides[1].shapes if sh.has_text_frame]
+    assert any("（本页无提词）" in t for t in s2_texts)
+
+    # 验证长文本字号显著小于短文本字号
+    assert res.slides[2].font_pt < res.slides[0].font_pt
+
+
+def test_convert_file_disable_sync_and_placeholder(tmp_path: Path) -> None:
+    src = _create_sample_pptx(tmp_path / "speaker.pptx")
+    out = tmp_path / "teleprompter_plain.pptx"
+
+    opts = ConversionOptions(
+        sync_animations=False,
+        show_empty_placeholder=False,
+        dark_mode=False,
+    )
+    res = convert_file(src, out, opts)
+
+    assert res.total_clicks == 0
+    out_prs = Presentation(str(out))
+    assert count_click_effects(out_prs.slides[0]) == 0
+    s2_texts = [sh.text_frame.text for sh in out_prs.slides[1].shapes if sh.has_text_frame]
+    assert not any("（本页无提词）" in t for t in s2_texts)
+
+
+def test_calculate_font_size_scales_down_for_long_text() -> None:
+    short_pt = calculate_font_size("简短开场白")
+    long_pt = calculate_font_size("这是一段非常长的演讲稿。" * 45)
+    assert short_pt == 52
+    assert 18 <= long_pt < short_pt
+
+
+def test_http_convert_and_zip_download(tmp_path: Path) -> None:
+    src = _create_sample_pptx(tmp_path / "deck.pptx")
+    b64 = base64.b64encode(src.read_bytes()).decode("ascii")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TeleprompterHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        # 测试首页可访问
+        with request.urlopen(f"http://127.0.0.1:{port}/") as resp:
+            assert resp.status == 200
+            html = resp.read().decode("utf-8")
+            assert "控台提词 PPT" in html
+
+        # 测试批量转换接口
+        payload = json.dumps(
+            {
+                "files": [
+                    {"name": "deck1.pptx", "data": b64},
+                    {"name": "deck2.pptx", "data": b64},
+                ],
+                "options": {"sync_animations": True},
+            }
+        ).encode("utf-8")
+        req = request.Request(
+            f"http://127.0.0.1:{port}/api/convert",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with request.urlopen(req) as resp:
+            assert resp.status == 200
+            body = json.loads(resp.read().decode("utf-8"))
+
+        results = body["results"]
+        assert len(results) == 2
+        assert all(r["ok"] for r in results)
+        ids = ",".join(r["file_id"] for r in results)
+
+        # 测试单文件下载
+        with request.urlopen(f"http://127.0.0.1:{port}{results[0]['download_url']}") as resp:
+            assert resp.status == 200
+            downloaded_prs = Presentation(io.BytesIO(resp.read()))
+            assert len(downloaded_prs.slides) == 3
+
+        # 测试 ZIP 批量下载
+        with request.urlopen(f"http://127.0.0.1:{port}/api/download-zip?ids={ids}") as resp:
+            assert resp.status == 200
+            with zipfile.ZipFile(io.BytesIO(resp.read())) as zf:
+                assert set(zf.namelist()) == {"deck1_提词版.pptx", "deck2_提词版.pptx"}
+    finally:
+        server.shutdown()
+        server.server_close()

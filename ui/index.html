@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>控台提词 PPT 一键生成工具</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --panel: #141821;
+      --panel-hover: #1b2130;
+      --border: #262e3d;
+      --text: #f3f4f6;
+      --muted: #8b95a5;
+      --accent: #38bdf8;
+      --accent-bg: rgba(56, 189, 248, 0.12);
+      --success: #34d399;
+      --danger: #f87171;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 32px 20px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 820px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    header h1 {
+      margin: 0 0 6px;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    header p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .options-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px 20px;
+    }
+
+    .opt-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .opt-item input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .dropzone {
+      background: var(--panel);
+      border: 2px dashed var(--border);
+      border-radius: 16px;
+      padding: 46px 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .dropzone:hover,
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-bg);
+    }
+
+    .dropzone-icon {
+      font-size: 38px;
+      margin-bottom: 10px;
+    }
+
+    .dropzone-title {
+      font-size: 17px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .dropzone-sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .status-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      font-size: 14px;
+    }
+
+    .status-bar.visible {
+      display: flex;
+    }
+
+    .btn {
+      background: var(--accent);
+      color: #081018;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn:hover {
+      opacity: 0.92;
+    }
+
+    .results-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .result-item {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .result-meta h3 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .result-meta p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .badge-ok { color: var(--success); font-weight: 600; }
+    .badge-err { color: var(--danger); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>控台提词 PPT 一键生成工具</h1>
+      <p>离线本地运行 · 支持拖入多个 <code>.pptx</code> 或苹果 Keynote <code>.key</code> 文件，自动提取演讲者备注并 1:1 同步翻页器动画停顿。</p>
+    </header>
+
+    <section class="options-card">
+      <label class="opt-item">
+        <input type="checkbox" id="syncAnimations" checked />
+        <span>同步页内动画点击次数（防翻页器错位）</span>
+      </label>
+      <label class="opt-item">
+        <input type="checkbox" id="darkMode" checked />
+        <span>经典提词器黑底白字（取消则白底黑字）</span>
+      </label>
+      <label class="opt-item">
+        <input type="checkbox" id="showEmptyPlaceholder" checked />
+        <span>无备注页显示“（本页无提词）”</span>
+      </label>
+      <label class="opt-item">
+        <input type="checkbox" id="showPageNumber" checked />
+        <span>顶部显示页码与动画停顿提示</span>
+      </label>
+    </section>
+
+    <div class="dropzone" id="dropzone">
+      <div class="dropzone-icon">📽️</div>
+      <div class="dropzone-title">将演讲者 PPT / Keynote 文件拖到这里，或点击选择</div>
+      <div class="dropzone-sub">支持批量拖入多个 .pptx / .key 文件（.key 需本机已安装 Keynote）</div>
+      <input type="file" id="fileInput" accept=".pptx,.key" multiple hidden />
+    </div>
+
+    <div class="status-bar" id="statusBar">
+      <span id="statusText">准备就绪</span>
+      <a class="btn" id="zipBtn" href="#" style="display: none;">打包下载全部 (.zip)</a>
+    </div>
+
+    <div class="results-list" id="resultsList"></div>
+  </div>
+
+  <script>
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    const statusBar = document.getElementById("statusBar");
+    const statusText = document.getElementById("statusText");
+    const zipBtn = document.getElementById("zipBtn");
+    const resultsList = document.getElementById("resultsList");
+
+    function readAsBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = reader.result;
+          const commaIdx = result.indexOf(",");
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handleFiles(fileList) {
+      const files = Array.from(fileList).filter((f) => {
+        const lower = f.name.toLowerCase();
+        return lower.endsWith(".pptx") || lower.endsWith(".key");
+      });
+
+      if (files.length === 0) {
+        statusBar.classList.add("visible");
+        statusText.textContent = "请选择或拖入 .pptx 或 .key 文件";
+        zipBtn.style.display = "none";
+        return;
+      }
+
+      statusBar.classList.add("visible");
+      statusText.textContent = `正在处理 ${files.length} 个文件，请稍候...`;
+      zipBtn.style.display = "none";
+      resultsList.innerHTML = "";
+
+      const encodedFiles = [];
+      for (const f of files) {
+        encodedFiles.push({
+          name: f.name,
+          data: await readAsBase64(f),
+        });
+      }
+
+      const showHeader = document.getElementById("showPageNumber").checked;
+      const options = {
+        sync_animations: document.getElementById("syncAnimations").checked,
+        dark_mode: document.getElementById("darkMode").checked,
+        show_empty_placeholder: document.getElementById("showEmptyPlaceholder").checked,
+        show_page_number: showHeader,
+        show_click_hint: showHeader,
+      };
+
+      try {
+        const resp = await fetch("/api/convert", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ files: encodedFiles, options }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          statusText.textContent = `处理失败：${data.error || "未知错误"}`;
+          return;
+        }
+
+        const okIds = [];
+        for (const item of data.results) {
+          const card = document.createElement("div");
+          card.className = "result-item";
+          if (item.ok) {
+            okIds.push(item.file_id);
+            card.innerHTML = `
+              <div class="result-meta">
+                <h3><span class="badge-ok">✓</span> ${item.output_name}</h3>
+                <p>共 ${item.total_slides} 页 · 含提词 ${item.notes_slides} 页 · 含动画页 ${item.animated_slides} 页（共停顿 ${item.total_clicks} 次）</p>
+              </div>
+              <a class="btn" href="${item.download_url}">下载 PPT</a>
+            `;
+          } else {
+            card.innerHTML = `
+              <div class="result-meta">
+                <h3><span class="badge-err">✕</span> ${item.source_name}</h3>
+                <p>${item.error}</p>
+              </div>
+            `;
+          }
+          resultsList.appendChild(card);
+        }
+
+        statusText.textContent = `处理完成：成功 ${okIds.length} / ${data.results.length} 个文件`;
+        if (okIds.length > 1) {
+          zipBtn.href = `/api/download-zip?ids=${encodeURIComponent(okIds.join(","))}`;
+          zipBtn.style.display = "inline-flex";
+        }
+      } catch (err) {
+        statusText.textContent = `请求出错：${err.message}`;
+      }
+    }
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", (e) => handleFiles(e.target.files));
+
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+
+    dropzone.addEventListener("dragleave", () => {
+      dropzone.classList.remove("dragover");
+    });
+
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      handleFiles(e.dataTransfer.files);
+    });
+  </script>
+</body>
+</html>

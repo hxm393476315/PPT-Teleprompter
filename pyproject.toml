@@ -1,0 +1,16 @@
+[project]
+name = "teleprompter-ppt"
+version = "0.1.0"
+description = "活动现场控台专用：一键提取演讲者 PPT/Keynote 备注并生成翻页同步的提词 PPT"
+requires-python = ">=3.10"
+dependencies = [
+    "python-pptx>=1.0.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
