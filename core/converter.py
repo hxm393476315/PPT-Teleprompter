@@ -16,6 +16,7 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Cm, Inches, Pt
 
 P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 P_NSMAP = {"p": P_NS}
 
 # 模板画布尺寸：70cm × 40cm
@@ -298,6 +299,25 @@ def _apply_slide_background(slide, bg_color: RGBColor) -> None:
     fill.fore_color.rgb = bg_color
 
 
+def _apply_run_font(
+    run,
+    font_name: str,
+    size_pt: int,
+    color: RGBColor,
+    ea_font_name: str | None = None,
+) -> None:
+    """统一设置文本片段的字体、东亚字体(a:ea)、字号、颜色并关闭菜单加粗。"""
+    run.font.name = font_name
+    run.font.size = Pt(size_pt)
+    run.font.bold = False
+    run.font.color.rgb = color
+    if ea_font_name:
+        r_pr = run._r.get_or_add_rPr()
+        for old_ea in r_pr.findall(f"{{{A_NS}}}ea"):
+            r_pr.remove(old_ea)
+        etree.SubElement(r_pr, f"{{{A_NS}}}ea", typeface=ea_font_name)
+
+
 def _add_header_bar(
     slide,
     page_num: int,
@@ -318,10 +338,7 @@ def _add_header_bar(
         p.alignment = PP_ALIGN.LEFT
         run = p.add_run()
         run.text = f"P{page_num} / {total_pages}"
-        run.font.name = options.latin_font_name
-        run.font.size = Pt(38)
-        run.font.bold = True
-        run.font.color.rgb = muted_color
+        _apply_run_font(run, options.latin_font_name, 38, muted_color)
 
     if options.show_click_hint and options.sync_animations and click_count > 0:
         hint_box = slide.shapes.add_textbox(
@@ -334,10 +351,13 @@ def _add_header_bar(
         for seg, is_latin in _split_font_runs(f"页内动画停顿：{click_count} 次"):
             run = p.add_run()
             run.text = seg
-            run.font.name = options.latin_font_name if is_latin else options.font_name
-            run.font.size = Pt(34)
-            run.font.bold = True
-            run.font.color.rgb = accent_color
+            _apply_run_font(
+                run,
+                options.latin_font_name if is_latin else options.font_name,
+                34,
+                accent_color,
+                ea_font_name=options.font_name,
+            )
 
 
 def _add_body_text(
@@ -372,10 +392,13 @@ def _add_body_text(
         for seg, is_latin in _split_font_runs(line):
             run = p.add_run()
             run.text = seg
-            run.font.name = options.latin_font_name if is_latin else options.font_name
-            run.font.size = Pt(font_pt)
-            run.font.bold = not is_empty
-            run.font.color.rgb = muted_color if is_empty else text_color
+            _apply_run_font(
+                run,
+                options.latin_font_name if is_latin else options.font_name,
+                font_pt,
+                muted_color if is_empty else text_color,
+                ea_font_name=options.font_name,
+            )
 
 
 def convert_file(

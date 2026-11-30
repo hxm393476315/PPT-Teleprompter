@@ -87,6 +87,12 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
     assert any(font == "Microsoft YaHei" for txt, font in run_fonts.items() if "欢迎来到" in txt)
     assert any(font == "Ember Modern Display Bold" for txt, font in run_fonts.items() if "2026 AI" in txt)
     assert all(r.font.color.rgb == RGBColor(0xFE, 0xFE, 0x54) for r in body_para.runs)
+    assert all(r.font.bold is False for r in body_para.runs)
+    assert all(
+        r._r.rPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}ea").attrib.get("typeface")
+        == "Microsoft YaHei"
+        for r in body_para.runs
+    )
 
     s2_texts = [sh.text_frame.text for sh in out_prs.slides[1].shapes if sh.has_text_frame]
     assert any("（本页无提词）" in t for t in s2_texts)
