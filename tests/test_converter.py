@@ -12,7 +12,8 @@ from pathlib import Path
 from urllib import request
 
 from pptx import Presentation
-from pptx.util import Inches
+from pptx.dml.color import RGBColor
+from pptx.util import Cm, Inches
 
 from app import TeleprompterHandler
 from core.converter import (
@@ -31,9 +32,9 @@ def _create_sample_pptx(path: Path) -> Path:
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
 
-    # 第 1 页：短备注 + 3 次单击动画
+    # 第 1 页：中英混排短备注 + 3 次单击动画
     s1 = prs.slides.add_slide(blank)
-    s1.notes_slide.notes_text_frame.text = "大家好，欢迎来到今天的发布会。"
+    s1.notes_slide.notes_text_frame.text = "大家好，欢迎来到 2026 AI 发布会。"
     inject_click_placeholders(s1, 3)
 
     # 第 2 页：无备注 + 1 次单击动画
@@ -43,7 +44,7 @@ def _create_sample_pptx(path: Path) -> Path:
     # 第 3 页：超长备注 + 无动画
     s3 = prs.slides.add_slide(blank)
     long_text = "\n".join(
-        [f"第 {i} 段演讲词：这里是一段比较长的现场提词内容，用于验证字号自动缩小功能是否能正常生效。" for i in range(1, 14)]
+        [f"第 {i} 段演讲词：这里是一段比较长的现场提词内容，用于验证 70cm×40cm 大画布下字号自动缩小功能是否能正常生效。" for i in range(1, 16)]
     )
     s3.notes_slide.notes_text_frame.text = long_text
 
@@ -65,21 +66,33 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
 
     out_prs = Presentation(str(out))
     assert len(out_prs.slides) == 3
+    assert out_prs.slide_width == Cm(70)
+    assert out_prs.slide_height == Cm(40)
 
     # 验证每页单击动画次数与原 PPT 1:1 一致
     assert count_click_effects(out_prs.slides[0]) == 3
     assert count_click_effects(out_prs.slides[1]) == 1
     assert count_click_effects(out_prs.slides[2]) == 0
 
-    # 验证提词文本内容
-    s1_texts = [sh.text_frame.text for sh in out_prs.slides[0].shapes if sh.has_text_frame]
-    assert any("欢迎来到今天的发布会" in t for t in s1_texts)
+    # 验证提词文本内容、颜色、1.5 倍行距及中英混排字体
+    s1_shapes = [sh for sh in out_prs.slides[0].shapes if sh.has_text_frame]
+    s1_texts = [sh.text_frame.text for sh in s1_shapes]
+    assert any("欢迎来到" in t and "2026 AI" in t for t in s1_texts)
     assert any("P1 / 3" in t for t in s1_texts)
+
+    body_shape = next(sh for sh in s1_shapes if "欢迎来到" in sh.text_frame.text)
+    body_para = body_shape.text_frame.paragraphs[0]
+    assert body_para.line_spacing == 1.5
+    run_fonts = {r.text: r.font.name for r in body_para.runs}
+    assert any(font == "Microsoft YaHei" for txt, font in run_fonts.items() if "欢迎来到" in txt)
+    assert any(font == "Ember Modern Display Bold" for txt, font in run_fonts.items() if "2026 AI" in txt)
+    assert all(r.font.color.rgb == RGBColor(0xFE, 0xFE, 0x54) for r in body_para.runs)
 
     s2_texts = [sh.text_frame.text for sh in out_prs.slides[1].shapes if sh.has_text_frame]
     assert any("（本页无提词）" in t for t in s2_texts)
 
     # 验证长文本字号显著小于短文本字号
+    assert res.slides[0].font_pt == 80
     assert res.slides[2].font_pt < res.slides[0].font_pt
 
 
@@ -103,9 +116,9 @@ def test_convert_file_disable_sync_and_placeholder(tmp_path: Path) -> None:
 
 def test_calculate_font_size_scales_down_for_long_text() -> None:
     short_pt = calculate_font_size("简短开场白")
-    long_pt = calculate_font_size("这是一段非常长的演讲稿。" * 45)
-    assert short_pt == 52
-    assert 18 <= long_pt < short_pt
+    long_pt = calculate_font_size("这是一段非常长的演讲稿，用于在 70cm×40cm 画布上触发字号缩放。" * 25)
+    assert short_pt == 80
+    assert 32 <= long_pt < short_pt
 
 
 def test_http_convert_and_zip_download(tmp_path: Path) -> None:

@@ -13,20 +13,21 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.util import Inches, Pt
+from pptx.util import Cm, Inches, Pt
 
 P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
 P_NSMAP = {"p": P_NS}
 
-# 16:9 宽屏尺寸
-SLIDE_WIDTH_IN = 13.333
-SLIDE_HEIGHT_IN = 7.5
+# 模板画布尺寸：70cm × 40cm
+SLIDE_WIDTH_CM = 70.0
+SLIDE_HEIGHT_CM = 40.0
+PT_PER_CM = 72.0 / 2.54
 
-# 主体提词文本框可用尺寸（英寸）
-BODY_LEFT_IN = 0.6
-BODY_TOP_IN = 0.85
-BODY_WIDTH_IN = SLIDE_WIDTH_IN - 1.2
-BODY_HEIGHT_IN = SLIDE_HEIGHT_IN - 1.25
+# 主体提词文本框可用尺寸（厘米）
+BODY_LEFT_CM = 3.0
+BODY_TOP_CM = 4.6
+BODY_WIDTH_CM = SLIDE_WIDTH_CM - 6.0
+BODY_HEIGHT_CM = SLIDE_HEIGHT_CM - 6.8
 
 
 @dataclass
@@ -39,9 +40,11 @@ class ConversionOptions:
     show_page_number: bool = True
     show_click_hint: bool = True
     dark_mode: bool = True
-    font_name: str = "PingFang SC"
-    max_font_pt: int = 52
-    min_font_pt: int = 18
+    font_name: str = "Microsoft YaHei"
+    latin_font_name: str = "Ember Modern Display Bold"
+    max_font_pt: int = 80
+    min_font_pt: int = 32
+    line_spacing: float = 1.5
 
 
 @dataclass
@@ -84,12 +87,12 @@ def extract_slide_notes(slide) -> str:
     return "\n".join(lines).strip()
 
 
-def _estimate_visual_lines(text: str, font_pt: int, box_width_in: float) -> int:
+def _estimate_visual_lines(text: str, font_pt: int, box_width_cm: float) -> int:
     """按全角/半角字符宽度估算文本在给定字号下的总行数。"""
     if not text:
         return 1
-    # 1 inch = 72 pt；安全系数 0.92 预留字间距与标点换行余量
-    box_width_pt = box_width_in * 72.0 * 0.92
+    # 安全系数 0.92 预留字间距与标点换行余量
+    box_width_pt = box_width_cm * PT_PER_CM * 0.92
     total_lines = 0
     for paragraph in text.split("\n"):
         if not paragraph:
@@ -106,22 +109,46 @@ def _estimate_visual_lines(text: str, font_pt: int, box_width_in: float) -> int:
 
 def calculate_font_size(
     text: str,
-    max_pt: int = 52,
-    min_pt: int = 18,
-    box_width_in: float = BODY_WIDTH_IN,
-    box_height_in: float = BODY_HEIGHT_IN,
+    max_pt: int = 80,
+    min_pt: int = 32,
+    box_width_cm: float = BODY_WIDTH_CM,
+    box_height_cm: float = BODY_HEIGHT_CM,
+    line_spacing: float = 1.5,
 ) -> int:
     """计算能够一页完整装下提词文本的最大字号（pt）。"""
     if not text:
         return max_pt
-    box_height_pt = box_height_in * 72.0 * 0.92
-    line_height_ratio = 1.32
+    box_height_pt = box_height_cm * PT_PER_CM * 0.92
+    paragraph_count = text.count("\n") + 1
     for pt in range(max_pt, min_pt - 1, -2):
-        lines = _estimate_visual_lines(text, pt, box_width_in)
-        needed_height_pt = lines * pt * line_height_ratio
+        lines = _estimate_visual_lines(text, pt, box_width_cm)
+        space_after_pt = max(12, int(pt * 0.25))
+        needed_height_pt = (
+            lines * pt * line_spacing + max(0, paragraph_count - 1) * space_after_pt
+        )
         if needed_height_pt <= box_height_pt:
             return pt
     return min_pt
+
+
+def _split_font_runs(line: str) -> list[tuple[str, bool]]:
+    """按中文/非ASCII与英文数字(ASCII)切分片段，分别匹配对应字体。"""
+    if not line:
+        return [("", False)]
+    runs: list[tuple[str, bool]] = []
+    buf: list[str] = []
+    cur_is_latin = line[0].isascii()
+    for ch in line:
+        is_latin = ch.isascii()
+        if is_latin != cur_is_latin and buf:
+            runs.append(("".join(buf), cur_is_latin))
+            buf = [ch]
+            cur_is_latin = is_latin
+        else:
+            buf.append(ch)
+    if buf:
+        runs.append(("".join(buf), cur_is_latin))
+    return runs
 
 
 def _p_elem(tag: str, **attrib: str) -> etree._Element:
@@ -283,7 +310,7 @@ def _add_header_bar(
     """在顶部角落添加页码和动画点击提示。"""
     if options.show_page_number:
         page_box = slide.shapes.add_textbox(
-            Inches(0.6), Inches(0.25), Inches(4.0), Inches(0.45)
+            Cm(3.0), Cm(1.4), Cm(18.0), Cm(2.2)
         )
         tf = page_box.text_frame
         tf.word_wrap = False
@@ -291,25 +318,26 @@ def _add_header_bar(
         p.alignment = PP_ALIGN.LEFT
         run = p.add_run()
         run.text = f"P{page_num} / {total_pages}"
-        run.font.name = options.font_name
-        run.font.size = Pt(20)
+        run.font.name = options.latin_font_name
+        run.font.size = Pt(38)
         run.font.bold = True
         run.font.color.rgb = muted_color
 
     if options.show_click_hint and options.sync_animations and click_count > 0:
         hint_box = slide.shapes.add_textbox(
-            Inches(SLIDE_WIDTH_IN - 4.6), Inches(0.25), Inches(4.0), Inches(0.45)
+            Cm(SLIDE_WIDTH_CM - 23.0), Cm(1.4), Cm(20.0), Cm(2.2)
         )
         tf = hint_box.text_frame
         tf.word_wrap = False
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.RIGHT
-        run = p.add_run()
-        run.text = f"页内动画停顿：{click_count} 次"
-        run.font.name = options.font_name
-        run.font.size = Pt(18)
-        run.font.bold = True
-        run.font.color.rgb = accent_color
+        for seg, is_latin in _split_font_runs(f"页内动画停顿：{click_count} 次"):
+            run = p.add_run()
+            run.text = seg
+            run.font.name = options.latin_font_name if is_latin else options.font_name
+            run.font.size = Pt(34)
+            run.font.bold = True
+            run.font.color.rgb = accent_color
 
 
 def _add_body_text(
@@ -326,10 +354,10 @@ def _add_body_text(
         return
 
     body_box = slide.shapes.add_textbox(
-        Inches(BODY_LEFT_IN),
-        Inches(BODY_TOP_IN),
-        Inches(BODY_WIDTH_IN),
-        Inches(BODY_HEIGHT_IN),
+        Cm(BODY_LEFT_CM),
+        Cm(BODY_TOP_CM),
+        Cm(BODY_WIDTH_CM),
+        Cm(BODY_HEIGHT_CM),
     )
     tf = body_box.text_frame
     tf.word_wrap = True
@@ -339,13 +367,15 @@ def _add_body_text(
     for idx, line in enumerate(paragraphs):
         p = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
         p.alignment = PP_ALIGN.CENTER if is_empty else PP_ALIGN.LEFT
-        p.space_after = Pt(max(8, int(font_pt * 0.28)))
-        run = p.add_run()
-        run.text = line
-        run.font.name = options.font_name
-        run.font.size = Pt(font_pt)
-        run.font.bold = not is_empty
-        run.font.color.rgb = muted_color if is_empty else text_color
+        p.line_spacing = options.line_spacing
+        p.space_after = Pt(max(12, int(font_pt * 0.25)))
+        for seg, is_latin in _split_font_runs(line):
+            run = p.add_run()
+            run.text = seg
+            run.font.name = options.latin_font_name if is_latin else options.font_name
+            run.font.size = Pt(font_pt)
+            run.font.bold = not is_empty
+            run.font.color.rgb = muted_color if is_empty else text_color
 
 
 def convert_file(
@@ -378,14 +408,14 @@ def convert_file(
 
         src_prs = Presentation(str(working_pptx))
         out_prs = Presentation()
-        out_prs.slide_width = Inches(SLIDE_WIDTH_IN)
-        out_prs.slide_height = Inches(SLIDE_HEIGHT_IN)
+        out_prs.slide_width = Cm(SLIDE_WIDTH_CM)
+        out_prs.slide_height = Cm(SLIDE_HEIGHT_CM)
         blank_layout = out_prs.slide_layouts[6]
 
         if opts.dark_mode:
-            bg_color = RGBColor(0x0B, 0x0D, 0x12)
-            text_color = RGBColor(0xFF, 0xFF, 0xFF)
-            muted_color = RGBColor(0x7A, 0x86, 0x9A)
+            bg_color = RGBColor(0x00, 0x00, 0x00)
+            text_color = RGBColor(0xFE, 0xFE, 0x54)
+            muted_color = RGBColor(0x9C, 0xA3, 0xAF)
             accent_color = RGBColor(0x38, 0xBD, 0xF8)
         else:
             bg_color = RGBColor(0xFF, 0xFF, 0xFF)
@@ -411,12 +441,13 @@ def convert_file(
                     display_text,
                     max_pt=opts.max_font_pt,
                     min_pt=opts.min_font_pt,
+                    line_spacing=opts.line_spacing,
                 )
             else:
                 display_text = (
                     opts.empty_placeholder_text if opts.show_empty_placeholder else ""
                 )
-                font_pt = 32
+                font_pt = 64
 
             if click_count > 0:
                 animated_slides += 1
