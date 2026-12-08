@@ -78,13 +78,13 @@ def count_click_effects(slide) -> int:
 
 
 def extract_slide_notes(slide) -> str:
-    """提取单页演讲者备注纯文本。"""
+    """提取单页演讲者备注纯文本，自动过滤分段间的多余空行。"""
     if not slide.has_notes_slide:
         return ""
     notes_frame = slide.notes_slide.notes_text_frame
     if notes_frame is None:
         return ""
-    lines = [line.rstrip() for line in notes_frame.text.splitlines()]
+    lines = [line.rstrip() for line in notes_frame.text.splitlines() if line.strip()]
     return "\n".join(lines).strip()
 
 
@@ -159,21 +159,21 @@ def paginate_notes_text(
     box_width_pt = box_width_cm * PT_PER_CM * 0.90
     box_height_pt = box_height_cm * PT_PER_CM * 0.94
     line_h = font_pt * line_spacing
-    space_after_pt = max(12, int(font_pt * 0.25))
 
-    # 展开为 (视觉行文本, 是否段落首行, 是否段落末行)
-    visual_items: list[tuple[str, bool, bool]] = []
+    # 展开为 (视觉行文本, 是否段落首行)
+    visual_items: list[tuple[str, bool]] = []
     for para in text.split("\n"):
+        if not para.strip():
+            continue
         wrapped = _wrap_paragraph(para, font_pt, box_width_pt)
         for idx, line in enumerate(wrapped):
-            visual_items.append((line, idx == 0, idx == len(wrapped) - 1))
+            visual_items.append((line, idx == 0))
 
     pages: list[str] = []
     cur_paras: list[str] = []
     used_h = 0.0
 
-    for line, is_first, is_last in visual_items:
-        needed_h = line_h + (space_after_pt if is_last else 0.0)
+    for line, is_first in visual_items:
         if cur_paras and used_h + line_h > box_height_pt:
             pages.append("\n".join(cur_paras).strip("\n"))
             cur_paras = []
@@ -183,7 +183,7 @@ def paginate_notes_text(
             cur_paras.append(line)
         else:
             cur_paras[-1] += line
-        used_h += needed_h
+        used_h += line_h
 
     if cur_paras:
         pages.append("\n".join(cur_paras).strip("\n"))
@@ -448,7 +448,7 @@ def _add_body_text(
         p = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
         p.alignment = PP_ALIGN.CENTER if is_empty else PP_ALIGN.LEFT
         p.line_spacing = options.line_spacing
-        p.space_after = Pt(max(12, int(font_pt * 0.25)))
+        p.space_after = Pt(0)
         for seg, is_latin in _split_font_runs(line):
             run = p.add_run()
             run.text = seg

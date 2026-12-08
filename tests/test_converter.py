@@ -32,9 +32,9 @@ def _create_sample_pptx(path: Path) -> Path:
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
 
-    # 第 1 页：中英混排短备注 + 3 次单击动画
+    # 第 1 页：中英混排短备注（含多余空行）+ 3 次单击动画
     s1 = prs.slides.add_slide(blank)
-    s1.notes_slide.notes_text_frame.text = "大家好，欢迎来到 2026 AI 发布会。"
+    s1.notes_slide.notes_text_frame.text = "大家好，欢迎来到 2026 AI 发布会。\n\n请大家看大屏幕。"
     inject_click_placeholders(s1, 3)
 
     # 第 2 页：无备注 + 1 次单击动画
@@ -88,8 +88,10 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
     assert p1_run.font.bold is False
 
     body_shape = next(sh for sh in s1_shapes if "欢迎来到" in sh.text_frame.text)
+    assert len(body_shape.text_frame.paragraphs) == 2
     body_para = body_shape.text_frame.paragraphs[0]
     assert body_para.line_spacing == 1.5
+    assert body_para.space_after == 0
     run_fonts = {r.text: r.font.name for r in body_para.runs}
     assert any(font == "Microsoft YaHei" for txt, font in run_fonts.items() if "欢迎来到" in txt)
     assert any(font == "Ember Modern Display Bold" for txt, font in run_fonts.items() if "2026 AI" in txt)
