@@ -144,6 +144,19 @@ def test_paginate_notes_text_splits_long_notes_at_80pt() -> None:
     assert len(long_pages) >= 2
 
 
+def test_paginate_notes_avoids_orphan_punctuation_page() -> None:
+    # 1) 刚好排满 1 行(20个汉字)后再加句号，句号不应被挤到第 2 行单独成行
+    # 2) 刚好排满 7 行(140个汉字)后再加句号，不应为了单个句号另起第 2 页
+    exact_line = "现场提词文字排满一整行测试字符宽度边界字"
+    text_1_line = exact_line + "。"
+    assert len(paginate_notes_text(text_1_line)) == 1
+
+    text_7_lines = (exact_line * 7) + "。"
+    pages = paginate_notes_text(text_7_lines)
+    assert len(pages) == 1
+    assert pages[0].endswith("。")
+
+
 def test_http_convert_and_zip_download(tmp_path: Path) -> None:
     src = _create_sample_pptx(tmp_path / "deck.pptx")
     b64 = base64.b64encode(src.read_bytes()).decode("ascii")

@@ -88,13 +88,18 @@ def extract_slide_notes(slide) -> str:
     return "\n".join(lines).strip()
 
 
+NO_LINE_START_PUNCT = set("，。！？；：、”’）》】」』…—.,!?;:)]}%~")
+
+
 def _char_width_pt(ch: str, font_pt: int) -> float:
     """估算单个字符在指定字号下的宽度（pt）。"""
+    if ch in NO_LINE_START_PUNCT:
+        return font_pt * (0.45 if ord(ch) < 128 else 0.72)
     return font_pt * (0.56 if ord(ch) < 128 else 1.02)
 
 
 def _wrap_paragraph(paragraph: str, font_pt: int, box_width_pt: float) -> list[str]:
-    """将单段文本按可用宽度折行为多个视觉行（尽量保持英文单词完整）。"""
+    """将单段文本按可用宽度折行为多个视觉行（遵守标点避头尾，尽量保持英文单词完整）。"""
     if not paragraph:
         return [""]
 
@@ -117,9 +122,20 @@ def _wrap_paragraph(paragraph: str, font_pt: int, box_width_pt: float) -> list[s
             tokens.append(paragraph[i])
             i += 1
 
+    # 将行首禁排标点绑定到前一个 token，防止标点单独成行或落在行首
+    merged_tokens: list[str] = []
     for tok in tokens:
+        if merged_tokens and all(ch in NO_LINE_START_PUNCT for ch in tok):
+            merged_tokens[-1] += tok
+        else:
+            merged_tokens.append(tok)
+
+    for tok in merged_tokens:
         tok_w = sum(_char_width_pt(c, font_pt) for c in tok)
-        if cur and cur_w + tok_w > box_width_pt:
+        # 若末尾仅因附带标点略微超出（半个字以内），允许标点悬挂在行末不折行
+        trailing_punct_len = len(tok) - len(tok.rstrip("".join(NO_LINE_START_PUNCT)))
+        allowed_overflow = font_pt * 0.55 if trailing_punct_len > 0 else 0.0
+        if cur and cur_w + tok_w > box_width_pt + allowed_overflow:
             lines.append("".join(cur))
             cur = []
             cur_w = 0.0
@@ -129,7 +145,7 @@ def _wrap_paragraph(paragraph: str, font_pt: int, box_width_pt: float) -> list[s
         if tok_w > box_width_pt and len(tok) > 1:
             for ch in tok:
                 chw = _char_width_pt(ch, font_pt)
-                if cur and cur_w + chw > box_width_pt:
+                if cur and cur_w + chw > box_width_pt and ch not in NO_LINE_START_PUNCT:
                     lines.append("".join(cur))
                     cur = [ch]
                     cur_w = chw
@@ -152,11 +168,11 @@ def paginate_notes_text(
     box_height_cm: float = BODY_HEIGHT_CM,
     line_spacing: float = 1.5,
 ) -> list[str]:
-    """固定字号与行距，按可用高度将长提词自动拆分为多页。"""
+    """固定字号与行距，按可用高度将长提词自动拆分为多页，并避免孤立标点单独起页。"""
     if not text:
         return [""]
 
-    box_width_pt = box_width_cm * PT_PER_CM * 0.90
+    box_width_pt = box_width_cm * PT_PER_CM * 0.93
     box_height_pt = box_height_cm * PT_PER_CM * 0.94
     line_h = font_pt * line_spacing
     para_space_after_pt = 24.0
@@ -189,6 +205,14 @@ def paginate_notes_text(
 
     if cur_paras:
         pages.append("\n".join(cur_paras).strip("\n"))
+
+    # 防孤字/孤标点兜底：若最后一页仅剩极短尾巴(<=3个非空白字符)或全为标点，合并回上一页
+    if len(pages) >= 2:
+        tail_compact = "".join(pages[-1].split())
+        if len(tail_compact) <= 3 or all(ch in NO_LINE_START_PUNCT for ch in tail_compact):
+            last_page = pages.pop()
+            pages[-1] = f"{pages[-1]}{last_page}" if last_page[0] in NO_LINE_START_PUNCT else f"{pages[-1]}\n{last_page}"
+
     return pages or [""]
 
 
