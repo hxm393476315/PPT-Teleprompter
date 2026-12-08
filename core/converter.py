@@ -24,11 +24,11 @@ SLIDE_WIDTH_CM = 70.0
 SLIDE_HEIGHT_CM = 40.0
 PT_PER_CM = 72.0 / 2.54
 
-# 主体提词文本框可用尺寸（厘米）
+# 主体提词文本框可用尺寸（厘米），底部预留 4.0cm 给右下角红色页数角标
 BODY_LEFT_CM = 3.0
-BODY_TOP_CM = 4.6
+BODY_TOP_CM = 2.6
 BODY_WIDTH_CM = SLIDE_WIDTH_CM - 6.0
-BODY_HEIGHT_CM = SLIDE_HEIGHT_CM - 6.8
+BODY_HEIGHT_CM = SLIDE_HEIGHT_CM - 6.6
 
 
 @dataclass
@@ -43,8 +43,7 @@ class ConversionOptions:
     dark_mode: bool = True
     font_name: str = "Microsoft YaHei"
     latin_font_name: str = "Ember Modern Display Bold"
-    max_font_pt: int = 80
-    min_font_pt: int = 32
+    font_pt: int = 80
     line_spacing: float = 1.5
 
 
@@ -56,6 +55,7 @@ class SlideSummary:
     has_notes: bool
     click_count: int
     font_pt: int
+    output_pages: int = 1
 
 
 @dataclass
@@ -88,48 +88,106 @@ def extract_slide_notes(slide) -> str:
     return "\n".join(lines).strip()
 
 
-def _estimate_visual_lines(text: str, font_pt: int, box_width_cm: float) -> int:
-    """按全角/半角字符宽度估算文本在给定字号下的总行数。"""
-    if not text:
-        return 1
-    # 安全系数 0.92 预留字间距与标点换行余量
-    box_width_pt = box_width_cm * PT_PER_CM * 0.92
-    total_lines = 0
-    for paragraph in text.split("\n"):
-        if not paragraph:
-            total_lines += 1
-            continue
-        line_units = 0.0
-        for ch in paragraph:
-            # ASCII 字符按半角宽度近似，其余按全角宽度计算
-            line_units += 0.56 if ord(ch) < 128 else 1.02
-        line_px = line_units * font_pt
-        total_lines += max(1, math.ceil(line_px / box_width_pt))
-    return total_lines
+def _char_width_pt(ch: str, font_pt: int) -> float:
+    """估算单个字符在指定字号下的宽度（pt）。"""
+    return font_pt * (0.56 if ord(ch) < 128 else 1.02)
 
 
-def calculate_font_size(
+def _wrap_paragraph(paragraph: str, font_pt: int, box_width_pt: float) -> list[str]:
+    """将单段文本按可用宽度折行为多个视觉行（尽量保持英文单词完整）。"""
+    if not paragraph:
+        return [""]
+
+    lines: list[str] = []
+    cur: list[str] = []
+    cur_w = 0.0
+
+    # 先按连续 ASCII 非空白词块与单字符切分，避免英文单词被硬劈断
+    tokens: list[str] = []
+    i = 0
+    n = len(paragraph)
+    while i < n:
+        if paragraph[i].isascii() and not paragraph[i].isspace():
+            j = i
+            while j < n and paragraph[j].isascii() and not paragraph[j].isspace():
+                j += 1
+            tokens.append(paragraph[i:j])
+            i = j
+        else:
+            tokens.append(paragraph[i])
+            i += 1
+
+    for tok in tokens:
+        tok_w = sum(_char_width_pt(c, font_pt) for c in tok)
+        if cur and cur_w + tok_w > box_width_pt:
+            lines.append("".join(cur))
+            cur = []
+            cur_w = 0.0
+            if tok.isspace():
+                continue
+        # 单个超长英文词超过整行宽度时按字符兜底拆分
+        if tok_w > box_width_pt and len(tok) > 1:
+            for ch in tok:
+                chw = _char_width_pt(ch, font_pt)
+                if cur and cur_w + chw > box_width_pt:
+                    lines.append("".join(cur))
+                    cur = [ch]
+                    cur_w = chw
+                else:
+                    cur.append(ch)
+                    cur_w += chw
+        else:
+            cur.append(tok)
+            cur_w += tok_w
+
+    if cur or not lines:
+        lines.append("".join(cur))
+    return lines
+
+
+def paginate_notes_text(
     text: str,
-    max_pt: int = 80,
-    min_pt: int = 32,
+    font_pt: int = 80,
     box_width_cm: float = BODY_WIDTH_CM,
     box_height_cm: float = BODY_HEIGHT_CM,
     line_spacing: float = 1.5,
-) -> int:
-    """计算能够一页完整装下提词文本的最大字号（pt）。"""
+) -> list[str]:
+    """固定字号与行距，按可用高度将长提词自动拆分为多页。"""
     if not text:
-        return max_pt
-    box_height_pt = box_height_cm * PT_PER_CM * 0.92
-    paragraph_count = text.count("\n") + 1
-    for pt in range(max_pt, min_pt - 1, -2):
-        lines = _estimate_visual_lines(text, pt, box_width_cm)
-        space_after_pt = max(12, int(pt * 0.25))
-        needed_height_pt = (
-            lines * pt * line_spacing + max(0, paragraph_count - 1) * space_after_pt
-        )
-        if needed_height_pt <= box_height_pt:
-            return pt
-    return min_pt
+        return [""]
+
+    box_width_pt = box_width_cm * PT_PER_CM * 0.90
+    box_height_pt = box_height_cm * PT_PER_CM * 0.94
+    line_h = font_pt * line_spacing
+    space_after_pt = max(12, int(font_pt * 0.25))
+
+    # 展开为 (视觉行文本, 是否段落首行, 是否段落末行)
+    visual_items: list[tuple[str, bool, bool]] = []
+    for para in text.split("\n"):
+        wrapped = _wrap_paragraph(para, font_pt, box_width_pt)
+        for idx, line in enumerate(wrapped):
+            visual_items.append((line, idx == 0, idx == len(wrapped) - 1))
+
+    pages: list[str] = []
+    cur_paras: list[str] = []
+    used_h = 0.0
+
+    for line, is_first, is_last in visual_items:
+        needed_h = line_h + (space_after_pt if is_last else 0.0)
+        if cur_paras and used_h + line_h > box_height_pt:
+            pages.append("\n".join(cur_paras).strip("\n"))
+            cur_paras = []
+            used_h = 0.0
+
+        if is_first or not cur_paras:
+            cur_paras.append(line)
+        else:
+            cur_paras[-1] += line
+        used_h += needed_h
+
+    if cur_paras:
+        pages.append("\n".join(cur_paras).strip("\n"))
+    return pages or [""]
 
 
 def _split_font_runs(line: str) -> list[tuple[str, bool]]:
@@ -318,46 +376,48 @@ def _apply_run_font(
         etree.SubElement(r_pr, f"{{{A_NS}}}ea", typeface=ea_font_name)
 
 
-def _add_header_bar(
+def _add_footer_bar(
     slide,
     page_num: int,
-    total_pages: int,
+    sub_idx: int,
+    sub_total: int,
     click_count: int,
     options: ConversionOptions,
-    muted_color: RGBColor,
     accent_color: RGBColor,
 ) -> None:
-    """在顶部角落添加页码和动画点击提示。"""
-    if options.show_page_number:
-        page_box = slide.shapes.add_textbox(
-            Cm(3.0), Cm(1.4), Cm(18.0), Cm(2.2)
-        )
-        tf = page_box.text_frame
-        tf.word_wrap = False
-        p = tf.paragraphs[0]
-        p.alignment = PP_ALIGN.LEFT
-        run = p.add_run()
-        run.text = f"P{page_num} / {total_pages}"
-        _apply_run_font(run, options.latin_font_name, 38, muted_color)
-
+    """在底部添加左下动画停顿提示与右下红色页数角标（P1 或 P2 1/2）。"""
     if options.show_click_hint and options.sync_animations and click_count > 0:
         hint_box = slide.shapes.add_textbox(
-            Cm(SLIDE_WIDTH_CM - 23.0), Cm(1.4), Cm(20.0), Cm(2.2)
+            Cm(3.0), Cm(SLIDE_HEIGHT_CM - 3.2), Cm(28.0), Cm(2.2)
         )
         tf = hint_box.text_frame
         tf.word_wrap = False
         p = tf.paragraphs[0]
-        p.alignment = PP_ALIGN.RIGHT
+        p.alignment = PP_ALIGN.LEFT
         for seg, is_latin in _split_font_runs(f"页内动画停顿：{click_count} 次"):
             run = p.add_run()
             run.text = seg
             _apply_run_font(
                 run,
                 options.latin_font_name if is_latin else options.font_name,
-                34,
+                32,
                 accent_color,
                 ea_font_name=options.font_name,
             )
+
+    if options.show_page_number:
+        badge_text = f"P{page_num}" if sub_total <= 1 else f"P{page_num} {sub_idx}/{sub_total}"
+        badge_color = RGBColor(0xFF, 0x00, 0x00)
+        page_box = slide.shapes.add_textbox(
+            Cm(SLIDE_WIDTH_CM - 21.0), Cm(SLIDE_HEIGHT_CM - 3.2), Cm(18.0), Cm(2.2)
+        )
+        tf = page_box.text_frame
+        tf.word_wrap = False
+        p = tf.paragraphs[0]
+        p.alignment = PP_ALIGN.RIGHT
+        run = p.add_run()
+        run.text = badge_text
+        _apply_run_font(run, options.latin_font_name, 48, badge_color)
 
 
 def _add_body_text(
@@ -455,56 +515,67 @@ def convert_file(
         for idx, src_slide in enumerate(src_prs.slides, start=1):
             raw_notes = extract_slide_notes(src_slide)
             has_notes = bool(raw_notes)
-            click_count = count_click_effects(src_slide) if opts.sync_animations else 0
+            orig_clicks = count_click_effects(src_slide) if opts.sync_animations else 0
 
             if has_notes:
                 notes_slides += 1
-                display_text = raw_notes
-                font_pt = calculate_font_size(
-                    display_text,
-                    max_pt=opts.max_font_pt,
-                    min_pt=opts.min_font_pt,
+                page_texts = paginate_notes_text(
+                    raw_notes,
+                    font_pt=opts.font_pt,
                     line_spacing=opts.line_spacing,
                 )
             else:
-                display_text = (
+                placeholder = (
                     opts.empty_placeholder_text if opts.show_empty_placeholder else ""
                 )
-                font_pt = 64
+                page_texts = [placeholder]
 
-            if click_count > 0:
+            sub_total = len(page_texts)
+            if orig_clicks > 0:
                 animated_slides += 1
-                total_clicks += click_count
+                total_clicks += orig_clicks
 
-            out_slide = out_prs.slides.add_slide(blank_layout)
-            _apply_slide_background(out_slide, bg_color)
-            _add_header_bar(
-                out_slide,
-                idx,
-                total_slides,
-                click_count,
-                opts,
-                muted_color,
-                accent_color,
-            )
-            _add_body_text(
-                out_slide,
-                display_text,
-                font_pt,
-                is_empty=not has_notes,
-                options=opts,
-                text_color=text_color,
-                muted_color=muted_color,
-            )
-            if opts.sync_animations and click_count > 0:
-                inject_click_placeholders(out_slide, click_count)
+            for sub_idx, chunk_text in enumerate(page_texts, start=1):
+                # 单页提词保留全部动画；多页提词时前 sub_total-1 次翻页已消耗对应点击，剩余放末页
+                if not opts.sync_animations:
+                    slide_clicks = 0
+                elif sub_total == 1:
+                    slide_clicks = orig_clicks
+                elif sub_idx == sub_total:
+                    slide_clicks = max(0, orig_clicks - (sub_total - 1))
+                else:
+                    slide_clicks = 0
+
+                out_slide = out_prs.slides.add_slide(blank_layout)
+                _apply_slide_background(out_slide, bg_color)
+                _add_body_text(
+                    out_slide,
+                    chunk_text,
+                    opts.font_pt,
+                    is_empty=not has_notes,
+                    options=opts,
+                    text_color=text_color,
+                    muted_color=muted_color,
+                )
+                _add_footer_bar(
+                    out_slide,
+                    idx,
+                    sub_idx,
+                    sub_total,
+                    slide_clicks,
+                    opts,
+                    accent_color,
+                )
+                if slide_clicks > 0:
+                    inject_click_placeholders(out_slide, slide_clicks)
 
             summaries.append(
                 SlideSummary(
                     page_number=idx,
                     has_notes=has_notes,
-                    click_count=click_count,
-                    font_pt=font_pt,
+                    click_count=orig_clicks,
+                    font_pt=opts.font_pt,
+                    output_pages=sub_total,
                 )
             )
 

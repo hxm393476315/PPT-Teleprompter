@@ -18,10 +18,10 @@ from pptx.util import Cm, Inches
 from app import TeleprompterHandler
 from core.converter import (
     ConversionOptions,
-    calculate_font_size,
     convert_file,
     count_click_effects,
     inject_click_placeholders,
+    paginate_notes_text,
 )
 
 
@@ -65,20 +65,27 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
     assert out.exists()
 
     out_prs = Presentation(str(out))
-    assert len(out_prs.slides) == 3
+    # 第1页(1页)、第2页(1页)、第3页超长备注自动分页(>1页)
+    assert res.slides[2].output_pages >= 2
+    assert len(out_prs.slides) == 2 + res.slides[2].output_pages
     assert out_prs.slide_width == Cm(70)
     assert out_prs.slide_height == Cm(40)
 
-    # 验证每页单击动画次数与原 PPT 1:1 一致
+    # 验证单页动画同步次数与右下角红色角标 P1 / P2
     assert count_click_effects(out_prs.slides[0]) == 3
     assert count_click_effects(out_prs.slides[1]) == 1
-    assert count_click_effects(out_prs.slides[2]) == 0
 
-    # 验证提词文本内容、颜色、1.5 倍行距及中英混排字体
     s1_shapes = [sh for sh in out_prs.slides[0].shapes if sh.has_text_frame]
     s1_texts = [sh.text_frame.text for sh in s1_shapes]
     assert any("欢迎来到" in t and "2026 AI" in t for t in s1_texts)
-    assert any("P1 / 3" in t for t in s1_texts)
+    assert any(t == "P1" for t in s1_texts)
+
+    # 验证右下角红色页数角标颜色与非加粗
+    p1_badge = next(sh for sh in s1_shapes if sh.text_frame.text == "P1")
+    p1_run = p1_badge.text_frame.paragraphs[0].runs[0]
+    assert p1_run.font.color.rgb == RGBColor(0xFF, 0x00, 0x00)
+    assert p1_run.font.name == "Ember Modern Display Bold"
+    assert p1_run.font.bold is False
 
     body_shape = next(sh for sh in s1_shapes if "欢迎来到" in sh.text_frame.text)
     body_para = body_shape.text_frame.paragraphs[0]
@@ -96,10 +103,16 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
 
     s2_texts = [sh.text_frame.text for sh in out_prs.slides[1].shapes if sh.has_text_frame]
     assert any("（本页无提词）" in t for t in s2_texts)
+    assert any(t == "P2" for t in s2_texts)
 
-    # 验证长文本字号显著小于短文本字号
+    # 验证第 3 页分页后的角标格式 P3 1/N ... P3 N/N，且所有页统一 80pt
+    n_p3 = res.slides[2].output_pages
+    for sub in range(1, n_p3 + 1):
+        slide = out_prs.slides[1 + sub]
+        texts = [sh.text_frame.text for sh in slide.shapes if sh.has_text_frame]
+        assert any(t == f"P3 {sub}/{n_p3}" for t in texts)
     assert res.slides[0].font_pt == 80
-    assert res.slides[2].font_pt < res.slides[0].font_pt
+    assert res.slides[2].font_pt == 80
 
 
 def test_convert_file_disable_sync_and_placeholder(tmp_path: Path) -> None:
@@ -120,11 +133,13 @@ def test_convert_file_disable_sync_and_placeholder(tmp_path: Path) -> None:
     assert not any("（本页无提词）" in t for t in s2_texts)
 
 
-def test_calculate_font_size_scales_down_for_long_text() -> None:
-    short_pt = calculate_font_size("简短开场白")
-    long_pt = calculate_font_size("这是一段非常长的演讲稿，用于在 70cm×40cm 画布上触发字号缩放。" * 25)
-    assert short_pt == 80
-    assert 32 <= long_pt < short_pt
+def test_paginate_notes_text_splits_long_notes_at_80pt() -> None:
+    short_pages = paginate_notes_text("简短开场白")
+    long_pages = paginate_notes_text(
+        "\n".join(f"第 {i} 段：在 70cm×40cm 画布上保持 80pt 与 1.5 倍行距自动分页。" for i in range(1, 15))
+    )
+    assert len(short_pages) == 1
+    assert len(long_pages) >= 2
 
 
 def test_http_convert_and_zip_download(tmp_path: Path) -> None:
@@ -172,7 +187,7 @@ def test_http_convert_and_zip_download(tmp_path: Path) -> None:
         with request.urlopen(f"http://127.0.0.1:{port}{results[0]['download_url']}") as resp:
             assert resp.status == 200
             downloaded_prs = Presentation(io.BytesIO(resp.read()))
-            assert len(downloaded_prs.slides) == 3
+            assert len(downloaded_prs.slides) > 3
 
         # 测试 ZIP 批量下载
         with request.urlopen(f"http://127.0.0.1:{port}/api/download-zip?ids={ids}") as resp:
