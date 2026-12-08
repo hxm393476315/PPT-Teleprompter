@@ -13,7 +13,7 @@ from urllib import request
 
 from pptx import Presentation
 from pptx.dml.color import RGBColor
-from pptx.util import Cm, Inches
+from pptx.util import Cm, Inches, Pt
 
 from app import TeleprompterHandler
 from core.converter import (
@@ -91,7 +91,7 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
     assert len(body_shape.text_frame.paragraphs) == 2
     body_para = body_shape.text_frame.paragraphs[0]
     assert body_para.line_spacing == 1.5
-    assert body_para.space_after == 0
+    assert body_para.space_after == Pt(24)
     run_fonts = {r.text: r.font.name for r in body_para.runs}
     assert any(font == "Microsoft YaHei" for txt, font in run_fonts.items() if "欢迎来到" in txt)
     assert any(font == "Ember Modern Display Bold" for txt, font in run_fonts.items() if "2026 AI" in txt)
