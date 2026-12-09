@@ -623,7 +623,7 @@ def _add_body_text(
                 run,
                 options.latin_font_name if is_latin else options.font_name,
                 font_pt,
-                muted_color if is_empty else text_color,
+                text_color,
                 ea_font_name=options.font_name,
             )
 

@@ -112,10 +112,13 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
         for r in body_para.runs
     )
 
-    s2_texts = [sh.text_frame.text for sh in out_prs.slides[1].shapes if sh.has_text_frame]
+    s2_shapes = [sh for sh in out_prs.slides[1].shapes if sh.has_text_frame]
+    s2_texts = [sh.text_frame.text for sh in s2_shapes]
     assert any("（本页无提词）" in t for t in s2_texts)
     assert any(t == "第二页" for t in s2_texts)
     assert any(t == "NEXT" for t in s2_texts)
+    empty_shape = next(sh for sh in s2_shapes if "（本页无提词）" in sh.text_frame.text)
+    assert all(r.font.color.rgb == RGBColor(0xFE, 0xFE, 0x54) for r in empty_shape.text_frame.paragraphs[0].runs)
 
     # 验证第 3 页分页后的左上角标格式 第三页1/N ... 第三页N/N，以及右下角 ↓续 / NEXT
     n_p3 = res.slides[2].output_pages
