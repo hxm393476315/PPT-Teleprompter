@@ -157,6 +157,18 @@ def test_paginate_notes_avoids_orphan_punctuation_page() -> None:
     assert pages[0].endswith("。")
 
 
+def test_paginate_notes_keeps_last_sentence_intact() -> None:
+    # 构造前两句占约 6 行(约 120 字)，第三句占约 2.5 行，总计超过 7 行容量
+    # 预期：第三句不会从中间断开，而是整句移到第 2 页，且 3.5 不会被误断句
+    s1 = "第一句是开场白，今天我们要发布全新一代的智能现场播控与多机位协同提词系统，帮助活动现场控台实现零失误同步翻页。"
+    s2 = "第二句介绍核心亮点，系统支持多机位同步切换、超低延迟提词显示以及自动标点避头尾排版，目前版本已经升级到了 3.5 正式版。"
+    s3 = "第三句是关键收尾句，如果这一页最后放不下这整句话，就应该把这整句话完整放到下一页继续显示。"
+    pages = paginate_notes_text(s1 + s2 + s3)
+    assert len(pages) == 2
+    assert pages[0].endswith("正式版。")
+    assert pages[1] == s3
+
+
 def test_http_convert_and_zip_download(tmp_path: Path) -> None:
     src = _create_sample_pptx(tmp_path / "deck.pptx")
     b64 = base64.b64encode(src.read_bytes()).decode("ascii")

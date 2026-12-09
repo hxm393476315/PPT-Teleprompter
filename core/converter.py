@@ -89,6 +89,8 @@ def extract_slide_notes(slide) -> str:
 
 
 NO_LINE_START_PUNCT = set("，。！？；：、”’）》】」』…—.,!?;:)]}%~")
+SENTENCE_END_PUNCT = set("。！？；.!?;")
+CLOSING_PUNCT = set("”’）》】」』)]}")
 
 
 def _char_width_pt(ch: str, font_pt: int) -> float:
@@ -161,6 +163,79 @@ def _wrap_paragraph(paragraph: str, font_pt: int, box_width_pt: float) -> list[s
     return lines
 
 
+def _split_sentences(paragraph: str) -> list[str]:
+    """将自然段切分为完整句子（识别中英文句末标点并保留紧随的闭合引号/括号，保护小数点）。"""
+    if not paragraph:
+        return []
+    sentences: list[str] = []
+    start = 0
+    i = 0
+    n = len(paragraph)
+    while i < n:
+        ch = paragraph[i]
+        is_end = False
+        if ch in {"。", "！", "？", "；", "!", "?", ";"}:
+            is_end = True
+        elif ch == ".":
+            # 保护数字小数点（如 3.5 / 2026.12），仅当点号后为空白、闭合引号或行尾时断句
+            next_ch = paragraph[i + 1] if i + 1 < n else ""
+            if next_ch == "" or next_ch.isspace() or next_ch in CLOSING_PUNCT or next_ch in SENTENCE_END_PUNCT:
+                is_end = True
+
+        if is_end:
+            j = i + 1
+            while j < n and (paragraph[j] in SENTENCE_END_PUNCT or paragraph[j] in CLOSING_PUNCT):
+                j += 1
+            while j < n and paragraph[j].isspace():
+                j += 1
+            seg = paragraph[start:j]
+            if seg.strip():
+                sentences.append(seg)
+            start = j
+            i = j
+        else:
+            i += 1
+
+    if start < n:
+        tail = paragraph[start:]
+        if tail.strip():
+            sentences.append(tail)
+    return sentences
+
+
+def _measure_paragraphs_height(
+    paras: list[str],
+    font_pt: int,
+    box_width_pt: float,
+    line_h: float,
+    para_space_after_pt: float,
+) -> float:
+    """计算给定段落列表在固定字号与行距下的总渲染高度（pt）。"""
+    total_h = 0.0
+    for idx, para in enumerate(paras):
+        lines = _wrap_paragraph(para, font_pt, box_width_pt)
+        total_h += len(lines) * line_h
+        if idx < len(paras) - 1:
+            total_h += para_space_after_pt
+    return total_h
+
+
+def _split_oversized_sentence_by_lines(
+    sentence: str,
+    font_pt: int,
+    box_width_pt: float,
+    box_height_pt: float,
+    line_h: float,
+) -> list[str]:
+    """兜底：当单个超长句子本身超过一整页容量时，按视觉行拆分为多页。"""
+    wrapped = _wrap_paragraph(sentence, font_pt, box_width_pt)
+    max_lines = max(1, int(box_height_pt // line_h))
+    return [
+        "".join(wrapped[i : i + max_lines])
+        for i in range(0, len(wrapped), max_lines)
+    ]
+
+
 def paginate_notes_text(
     text: str,
     font_pt: int = 80,
@@ -168,7 +243,7 @@ def paginate_notes_text(
     box_height_cm: float = BODY_HEIGHT_CM,
     line_spacing: float = 1.5,
 ) -> list[str]:
-    """固定字号与行距，按可用高度将长提词自动拆分为多页，并避免孤立标点单独起页。"""
+    """固定字号与行距，按完整句子将长提词拆分为多页（最后一句放不下时整句移至下一页）。"""
     if not text:
         return [""]
 
@@ -177,41 +252,56 @@ def paginate_notes_text(
     line_h = font_pt * line_spacing
     para_space_after_pt = 24.0
 
-    # 展开为 (视觉行文本, 是否段落首行, 是否段落末行)
-    visual_items: list[tuple[str, bool, bool]] = []
+    # 展开为 (句子文本, 是否新自然段首句)
+    sentence_items: list[tuple[str, bool]] = []
     for para in text.split("\n"):
         if not para.strip():
             continue
-        wrapped = _wrap_paragraph(para, font_pt, box_width_pt)
-        for idx, line in enumerate(wrapped):
-            visual_items.append((line, idx == 0, idx == len(wrapped) - 1))
+        sents = _split_sentences(para)
+        for idx, sent in enumerate(sents):
+            sentence_items.append((sent, idx == 0))
+
+    if not sentence_items:
+        return [""]
 
     pages: list[str] = []
     cur_paras: list[str] = []
-    used_h = 0.0
 
-    for line, is_first, is_last in visual_items:
-        needed_h = line_h + (para_space_after_pt if is_last else 0.0)
-        if cur_paras and used_h + line_h > box_height_pt:
+    for sent, is_para_start in sentence_items:
+        candidate = list(cur_paras)
+        if is_para_start or not candidate:
+            candidate.append(sent)
+        else:
+            candidate[-1] = f"{candidate[-1]}{sent}"
+
+        cand_h = _measure_paragraphs_height(
+            candidate, font_pt, box_width_pt, line_h, para_space_after_pt
+        )
+        if cand_h <= box_height_pt:
+            cur_paras = candidate
+            continue
+
+        # 当前页放不下这整句话：先结算当前页，再把整句放到下一页
+        if cur_paras:
             pages.append("\n".join(cur_paras).strip("\n"))
             cur_paras = []
-            used_h = 0.0
 
-        if is_first or not cur_paras:
-            cur_paras.append(line)
+        # 检查单句本身是否能装入一整页
+        single_h = _measure_paragraphs_height(
+            [sent], font_pt, box_width_pt, line_h, para_space_after_pt
+        )
+        if single_h <= box_height_pt:
+            cur_paras = [sent]
         else:
-            cur_paras[-1] += line
-        used_h += needed_h
+            # 极端单句超页时兜底按行拆分
+            chunks = _split_oversized_sentence_by_lines(
+                sent, font_pt, box_width_pt, box_height_pt, line_h
+            )
+            pages.extend(chunks[:-1])
+            cur_paras = [chunks[-1]]
 
     if cur_paras:
         pages.append("\n".join(cur_paras).strip("\n"))
-
-    # 防孤字/孤标点兜底：若最后一页仅剩极短尾巴(<=3个非空白字符)或全为标点，合并回上一页
-    if len(pages) >= 2:
-        tail_compact = "".join(pages[-1].split())
-        if len(tail_compact) <= 3 or all(ch in NO_LINE_START_PUNCT for ch in tail_compact):
-            last_page = pages.pop()
-            pages[-1] = f"{pages[-1]}{last_page}" if last_page[0] in NO_LINE_START_PUNCT else f"{pages[-1]}\n{last_page}"
 
     return pages or [""]
 
