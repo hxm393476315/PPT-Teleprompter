@@ -78,14 +78,21 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
     s1_shapes = [sh for sh in out_prs.slides[0].shapes if sh.has_text_frame]
     s1_texts = [sh.text_frame.text for sh in s1_shapes]
     assert any("欢迎来到" in t and "2026 AI" in t for t in s1_texts)
-    assert any(t == "P1" for t in s1_texts)
+    assert any(t == "第一页" for t in s1_texts)
+    assert any(t == "NEXT" for t in s1_texts)
 
-    # 验证右下角红色页数角标颜色与非加粗
-    p1_badge = next(sh for sh in s1_shapes if sh.text_frame.text == "P1")
+    # 验证左上角汉字页码与右下角 NEXT 的红色 #E93323 与非加粗
+    p1_badge = next(sh for sh in s1_shapes if sh.text_frame.text == "第一页")
     p1_run = p1_badge.text_frame.paragraphs[0].runs[0]
-    assert p1_run.font.color.rgb == RGBColor(0xFF, 0x00, 0x00)
-    assert p1_run.font.name == "Ember Modern Display Bold"
+    assert p1_run.font.color.rgb == RGBColor(0xE9, 0x33, 0x23)
+    assert p1_run.font.name == "Microsoft YaHei"
     assert p1_run.font.bold is False
+
+    next_badge = next(sh for sh in s1_shapes if sh.text_frame.text == "NEXT")
+    next_run = next_badge.text_frame.paragraphs[0].runs[0]
+    assert next_run.font.color.rgb == RGBColor(0xE9, 0x33, 0x23)
+    assert next_run.font.name == "Ember Modern Display Bold"
+    assert next_run.font.bold is False
 
     body_shape = next(sh for sh in s1_shapes if "欢迎来到" in sh.text_frame.text)
     assert len(body_shape.text_frame.paragraphs) == 2
@@ -105,14 +112,17 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
 
     s2_texts = [sh.text_frame.text for sh in out_prs.slides[1].shapes if sh.has_text_frame]
     assert any("（本页无提词）" in t for t in s2_texts)
-    assert any(t == "P2" for t in s2_texts)
+    assert any(t == "第二页" for t in s2_texts)
+    assert any(t == "NEXT" for t in s2_texts)
 
-    # 验证第 3 页分页后的角标格式 P3 1/N ... P3 N/N，且所有页统一 80pt
+    # 验证第 3 页分页后的左上角标格式 第三页1/N ... 第三页N/N，以及右下角 ↓续 / NEXT
     n_p3 = res.slides[2].output_pages
     for sub in range(1, n_p3 + 1):
         slide = out_prs.slides[1 + sub]
         texts = [sh.text_frame.text for sh in slide.shapes if sh.has_text_frame]
-        assert any(t == f"P3 {sub}/{n_p3}" for t in texts)
+        assert any(t == f"第三页{sub}/{n_p3}" for t in texts)
+        expected_bottom = "NEXT" if sub == n_p3 else "↓续"
+        assert any(t == expected_bottom for t in texts)
     assert res.slides[0].font_pt == 80
     assert res.slides[2].font_pt == 80
 

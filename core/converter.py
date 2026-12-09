@@ -24,11 +24,12 @@ SLIDE_WIDTH_CM = 70.0
 SLIDE_HEIGHT_CM = 40.0
 PT_PER_CM = 72.0 / 2.54
 
-# 主体提词文本框可用尺寸（厘米），底部预留 4.0cm 给右下角红色页数角标
+# 主体提词文本框可用尺寸（厘米），顶部留出左上角页码区、底部留出右下角 NEXT/↓续 区域
 BODY_LEFT_CM = 3.0
-BODY_TOP_CM = 2.6
+BODY_TOP_CM = 4.2
 BODY_WIDTH_CM = SLIDE_WIDTH_CM - 6.0
-BODY_HEIGHT_CM = SLIDE_HEIGHT_CM - 6.6
+BODY_HEIGHT_CM = SLIDE_HEIGHT_CM - 8.2
+BADGE_RED_COLOR = RGBColor(0xE9, 0x33, 0x23)
 
 
 @dataclass
@@ -492,7 +493,31 @@ def _apply_run_font(
         etree.SubElement(r_pr, f"{{{A_NS}}}ea", typeface=ea_font_name)
 
 
-def _add_footer_bar(
+def _int_to_chinese(num: int) -> str:
+    """将正整数转换为中文数字（如 1->一, 10->十, 12->十二, 105->一百零五）。"""
+    digits = "零一二三四五六七八九"
+    if num <= 0:
+        return str(num)
+    if num < 10:
+        return digits[num]
+    if num < 20:
+        return "十" if num == 10 else f"十{digits[num % 10]}"
+    if num < 100:
+        tens, ones = divmod(num, 10)
+        return f"{digits[tens]}十" if ones == 0 else f"{digits[tens]}十{digits[ones]}"
+    if num < 1000:
+        hundreds, rem = divmod(num, 100)
+        if rem == 0:
+            return f"{digits[hundreds]}百"
+        if rem < 10:
+            return f"{digits[hundreds]}百零{digits[rem]}"
+        if rem < 20:
+            return f"{digits[hundreds]}百一{_int_to_chinese(rem)}"
+        return f"{digits[hundreds]}百{_int_to_chinese(rem)}"
+    return "".join(digits[int(d)] for d in str(num))
+
+
+def _add_corner_badges(
     slide,
     page_num: int,
     sub_idx: int,
@@ -501,7 +526,47 @@ def _add_footer_bar(
     options: ConversionOptions,
     accent_color: RGBColor,
 ) -> None:
-    """在底部添加左下动画停顿提示与右下红色页数角标（P1 或 P2 1/2）。"""
+    """添加左上红色汉字页码、右下红色 NEXT/↓续 提示，以及左下动画停顿提示。"""
+    if options.show_page_number:
+        cn_page = f"第{_int_to_chinese(page_num)}页"
+        top_badge_text = cn_page if sub_total <= 1 else f"{cn_page}{sub_idx}/{sub_total}"
+        top_box = slide.shapes.add_textbox(
+            Cm(3.0), Cm(1.2), Cm(24.0), Cm(2.2)
+        )
+        tf = top_box.text_frame
+        tf.word_wrap = False
+        p = tf.paragraphs[0]
+        p.alignment = PP_ALIGN.LEFT
+        for seg, is_latin in _split_font_runs(top_badge_text):
+            run = p.add_run()
+            run.text = seg
+            _apply_run_font(
+                run,
+                options.latin_font_name if is_latin else options.font_name,
+                48,
+                BADGE_RED_COLOR,
+                ea_font_name=options.font_name,
+            )
+
+        bottom_badge_text = "NEXT" if (sub_total <= 1 or sub_idx == sub_total) else "↓续"
+        bottom_box = slide.shapes.add_textbox(
+            Cm(SLIDE_WIDTH_CM - 21.0), Cm(SLIDE_HEIGHT_CM - 3.2), Cm(18.0), Cm(2.2)
+        )
+        tf = bottom_box.text_frame
+        tf.word_wrap = False
+        p = tf.paragraphs[0]
+        p.alignment = PP_ALIGN.RIGHT
+        for seg, is_latin in _split_font_runs(bottom_badge_text):
+            run = p.add_run()
+            run.text = seg
+            _apply_run_font(
+                run,
+                options.latin_font_name if is_latin else options.font_name,
+                48,
+                BADGE_RED_COLOR,
+                ea_font_name=options.font_name,
+            )
+
     if options.show_click_hint and options.sync_animations and click_count > 0:
         hint_box = slide.shapes.add_textbox(
             Cm(3.0), Cm(SLIDE_HEIGHT_CM - 3.2), Cm(28.0), Cm(2.2)
@@ -520,20 +585,6 @@ def _add_footer_bar(
                 accent_color,
                 ea_font_name=options.font_name,
             )
-
-    if options.show_page_number:
-        badge_text = f"P{page_num}" if sub_total <= 1 else f"P{page_num} {sub_idx}/{sub_total}"
-        badge_color = RGBColor(0xFF, 0x00, 0x00)
-        page_box = slide.shapes.add_textbox(
-            Cm(SLIDE_WIDTH_CM - 21.0), Cm(SLIDE_HEIGHT_CM - 3.2), Cm(18.0), Cm(2.2)
-        )
-        tf = page_box.text_frame
-        tf.word_wrap = False
-        p = tf.paragraphs[0]
-        p.alignment = PP_ALIGN.RIGHT
-        run = p.add_run()
-        run.text = badge_text
-        _apply_run_font(run, options.latin_font_name, 48, badge_color)
 
 
 def _add_body_text(
@@ -673,7 +724,7 @@ def convert_file(
                     text_color=text_color,
                     muted_color=muted_color,
                 )
-                _add_footer_bar(
+                _add_corner_badges(
                     out_slide,
                     idx,
                     sub_idx,
