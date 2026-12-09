@@ -81,18 +81,18 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
     assert any(t == "第一页" for t in s1_texts)
     assert any(t == "NEXT" for t in s1_texts)
 
-    # 验证左上角汉字页码与右下角 NEXT 的红色 #E93323、Source Han Sans SC Regular、80pt、非加粗
+    # 验证左上角汉字页码与右下角 NEXT 的红色 #E93323、思源黑体 CN、80pt、非加粗
     p1_badge = next(sh for sh in s1_shapes if sh.text_frame.text == "第一页")
     p1_run = p1_badge.text_frame.paragraphs[0].runs[0]
     assert p1_run.font.color.rgb == RGBColor(0xE9, 0x33, 0x23)
-    assert p1_run.font.name == "Source Han Sans SC Regular"
+    assert p1_run.font.name == "思源黑体 CN"
     assert p1_run.font.size == Pt(80)
     assert p1_run.font.bold is False
 
     next_badge = next(sh for sh in s1_shapes if sh.text_frame.text == "NEXT")
     next_run = next_badge.text_frame.paragraphs[0].runs[0]
     assert next_run.font.color.rgb == RGBColor(0xE9, 0x33, 0x23)
-    assert next_run.font.name == "Source Han Sans SC Regular"
+    assert next_run.font.name == "思源黑体 CN"
     assert next_run.font.size == Pt(80)
     assert next_run.font.bold is False
 
