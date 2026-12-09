@@ -24,12 +24,14 @@ SLIDE_WIDTH_CM = 70.0
 SLIDE_HEIGHT_CM = 40.0
 PT_PER_CM = 72.0 / 2.54
 
-# 主体提词文本框可用尺寸（厘米），顶部留出左上角页码区、底部留出右下角 NEXT/↓续 区域
+# 主体提词文本框可用尺寸（厘米），顶部留出左上角 80pt 页码区、底部留出右下角 80pt NEXT/↓续 区域
 BODY_LEFT_CM = 3.0
-BODY_TOP_CM = 4.2
+BODY_TOP_CM = 4.8
 BODY_WIDTH_CM = SLIDE_WIDTH_CM - 6.0
-BODY_HEIGHT_CM = SLIDE_HEIGHT_CM - 8.2
+BODY_HEIGHT_CM = SLIDE_HEIGHT_CM - 9.4
 BADGE_RED_COLOR = RGBColor(0xE9, 0x33, 0x23)
+BADGE_FONT_NAME = "Source Han Sans SC Regular"
+BADGE_FONT_PT = 80
 
 
 @dataclass
@@ -531,41 +533,39 @@ def _add_corner_badges(
         cn_page = f"第{_int_to_chinese(page_num)}页"
         top_badge_text = cn_page if sub_total <= 1 else f"{cn_page}{sub_idx}/{sub_total}"
         top_box = slide.shapes.add_textbox(
-            Cm(3.0), Cm(1.2), Cm(24.0), Cm(2.2)
+            Cm(3.0), Cm(0.8), Cm(30.0), Cm(3.6)
         )
         tf = top_box.text_frame
         tf.word_wrap = False
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.LEFT
-        for seg, is_latin in _split_font_runs(top_badge_text):
-            run = p.add_run()
-            run.text = seg
-            _apply_run_font(
-                run,
-                options.latin_font_name if is_latin else options.font_name,
-                48,
-                BADGE_RED_COLOR,
-                ea_font_name=options.font_name,
-            )
+        run = p.add_run()
+        run.text = top_badge_text
+        _apply_run_font(
+            run,
+            BADGE_FONT_NAME,
+            BADGE_FONT_PT,
+            BADGE_RED_COLOR,
+            ea_font_name=BADGE_FONT_NAME,
+        )
 
         bottom_badge_text = "NEXT" if (sub_total <= 1 or sub_idx == sub_total) else "↓续"
         bottom_box = slide.shapes.add_textbox(
-            Cm(SLIDE_WIDTH_CM - 21.0), Cm(SLIDE_HEIGHT_CM - 3.2), Cm(18.0), Cm(2.2)
+            Cm(SLIDE_WIDTH_CM - 24.0), Cm(SLIDE_HEIGHT_CM - 4.2), Cm(21.0), Cm(3.4)
         )
         tf = bottom_box.text_frame
         tf.word_wrap = False
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.RIGHT
-        for seg, is_latin in _split_font_runs(bottom_badge_text):
-            run = p.add_run()
-            run.text = seg
-            _apply_run_font(
-                run,
-                options.latin_font_name if is_latin else options.font_name,
-                48,
-                BADGE_RED_COLOR,
-                ea_font_name=options.font_name,
-            )
+        run = p.add_run()
+        run.text = bottom_badge_text
+        _apply_run_font(
+            run,
+            BADGE_FONT_NAME,
+            BADGE_FONT_PT,
+            BADGE_RED_COLOR,
+            ea_font_name=BADGE_FONT_NAME,
+        )
 
     if options.show_click_hint and options.sync_animations and click_count > 0:
         hint_box = slide.shapes.add_textbox(

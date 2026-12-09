@@ -81,17 +81,19 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
     assert any(t == "第一页" for t in s1_texts)
     assert any(t == "NEXT" for t in s1_texts)
 
-    # 验证左上角汉字页码与右下角 NEXT 的红色 #E93323 与非加粗
+    # 验证左上角汉字页码与右下角 NEXT 的红色 #E93323、Source Han Sans SC Regular、80pt、非加粗
     p1_badge = next(sh for sh in s1_shapes if sh.text_frame.text == "第一页")
     p1_run = p1_badge.text_frame.paragraphs[0].runs[0]
     assert p1_run.font.color.rgb == RGBColor(0xE9, 0x33, 0x23)
-    assert p1_run.font.name == "Microsoft YaHei"
+    assert p1_run.font.name == "Source Han Sans SC Regular"
+    assert p1_run.font.size == Pt(80)
     assert p1_run.font.bold is False
 
     next_badge = next(sh for sh in s1_shapes if sh.text_frame.text == "NEXT")
     next_run = next_badge.text_frame.paragraphs[0].runs[0]
     assert next_run.font.color.rgb == RGBColor(0xE9, 0x33, 0x23)
-    assert next_run.font.name == "Ember Modern Display Bold"
+    assert next_run.font.name == "Source Han Sans SC Regular"
+    assert next_run.font.size == Pt(80)
     assert next_run.font.bold is False
 
     body_shape = next(sh for sh in s1_shapes if "欢迎来到" in sh.text_frame.text)
@@ -156,19 +158,19 @@ def test_paginate_notes_text_splits_long_notes_at_80pt() -> None:
 
 def test_paginate_notes_avoids_orphan_punctuation_page() -> None:
     # 1) 刚好排满 1 行(20个汉字)后再加句号，句号不应被挤到第 2 行单独成行
-    # 2) 刚好排满 7 行(140个汉字)后再加句号，不应为了单个句号另起第 2 页
+    # 2) 刚好排满 6 行(120个汉字，30.6cm 可用高度下的满页边界)后再加句号，不应为了单个句号另起第 2 页
     exact_line = "现场提词文字排满一整行测试字符宽度边界字"
     text_1_line = exact_line + "。"
     assert len(paginate_notes_text(text_1_line)) == 1
 
-    text_7_lines = (exact_line * 7) + "。"
-    pages = paginate_notes_text(text_7_lines)
+    text_6_lines = (exact_line * 6) + "。"
+    pages = paginate_notes_text(text_6_lines)
     assert len(pages) == 1
     assert pages[0].endswith("。")
 
 
 def test_paginate_notes_keeps_last_sentence_intact() -> None:
-    # 构造前两句占约 6 行(约 120 字)，第三句占约 2.5 行，总计超过 7 行容量
+    # 构造前两句占约 5.5 行，第三句(包含小数点 3.5)占约 2 行，总计超过 6 行容量
     # 预期：第三句不会从中间断开，而是整句移到第 2 页，且 3.5 不会被误断句
     s1 = "第一句是开场白，今天我们要发布全新一代的智能现场播控与多机位协同提词系统，帮助活动现场控台实现零失误同步翻页。"
     s2 = "第二句介绍核心亮点，系统支持多机位同步切换、超低延迟提词显示以及自动标点避头尾排版，目前版本已经升级到了 3.5 正式版。"
