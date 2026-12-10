@@ -750,10 +750,10 @@ def convert_file(
                 total_clicks += orig_clicks
 
             for sub_idx, chunk_text in enumerate(page_texts, start=1):
-                # 无论单页或多页提词，都将原页的 N 次主序列点击完整保留在最后一页
+                # 无论单页或多页提词，都将原页的 N 次主序列点击放在第 1 页（如 第七页1/3）
                 slide_clicks = (
                     orig_clicks
-                    if (opts.sync_animations and sub_idx == sub_total)
+                    if (opts.sync_animations and sub_idx == 1)
                     else 0
                 )
 

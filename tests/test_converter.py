@@ -41,12 +41,13 @@ def _create_sample_pptx(path: Path) -> Path:
     s2 = prs.slides.add_slide(blank)
     inject_click_placeholders(s2, 1)
 
-    # 第 3 页：超长备注 + 无动画
+    # 第 3 页：超长备注 + 1 次单击动画（验证多页拆分时动画放在第 1 分页）
     s3 = prs.slides.add_slide(blank)
     long_text = "\n".join(
         [f"第 {i} 段演讲词：这里是一段比较长的现场提词内容，用于验证 70cm×40cm 大画布下字号自动缩小功能是否能正常生效。" for i in range(1, 16)]
     )
     s3.notes_slide.notes_text_frame.text = long_text
+    inject_click_placeholders(s3, 1)
 
     prs.save(str(path))
     return path
@@ -60,8 +61,8 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
 
     assert res.total_slides == 3
     assert res.notes_slides == 2
-    assert res.animated_slides == 2
-    assert res.total_clicks == 4
+    assert res.animated_slides == 3
+    assert res.total_clicks == 5
     assert out.exists()
 
     out_prs = Presentation(str(out))
@@ -120,7 +121,7 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
     empty_shape = next(sh for sh in s2_shapes if "（本页无提词）" in sh.text_frame.text)
     assert all(r.font.color.rgb == RGBColor(0xFE, 0xFE, 0x54) for r in empty_shape.text_frame.paragraphs[0].runs)
 
-    # 验证第 3 页分页后的左上角标格式 第三页1/N ... 第三页N/N，以及右下角 ↓续 / NEXT
+    # 验证第 3 页分页后的左上角标格式 第三页1/N ... 第三页N/N，右下角 ↓续 / NEXT，且动画放在第 1 分页
     n_p3 = res.slides[2].output_pages
     for sub in range(1, n_p3 + 1):
         slide = out_prs.slides[1 + sub]
@@ -128,6 +129,7 @@ def test_convert_file_preserves_pages_notes_and_click_sync(tmp_path: Path) -> No
         assert any(t == f"第三页{sub}/{n_p3}" for t in texts)
         expected_bottom = "NEXT" if sub == n_p3 else "↓续"
         assert any(t == expected_bottom for t in texts)
+        assert count_click_effects(slide) == (1 if sub == 1 else 0)
     assert res.slides[0].font_pt == 80
     assert res.slides[2].font_pt == 80
 
