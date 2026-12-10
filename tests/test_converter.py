@@ -184,6 +184,50 @@ def test_paginate_notes_keeps_last_sentence_intact() -> None:
     assert pages[1] == s3
 
 
+def test_count_click_effects_detects_video_and_mediacall(tmp_path: Path) -> None:
+    from lxml import etree
+
+    prs = Presentation()
+    blank = prs.slide_layouts[6]
+
+    # 场景 1：页内有 <a:videoFile> 视频但无 <p:timing>（如 Keynote 导出视频），应识别为 1 次点击
+    s_video = prs.slides.add_slide(blank)
+    pic_xml = """
+    <p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+           xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      <p:nvPicPr>
+        <p:cNvPr id="99" name="Video 1"/>
+        <p:cNvPicPr/>
+        <p:nvPr><a:videoFile r:link="rId2"/></p:nvPr>
+      </p:nvPicPr>
+      <p:blipFill><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+      <p:spPr/>
+    </p:pic>
+    """
+    s_video._element.xpath('./p:cSld/p:spTree')[0].append(etree.fromstring(pic_xml))
+    assert count_click_effects(s_video) == 1
+
+    # 场景 2：主序列含 presetClass="mediacall" 且无 nodeType="clickEffect" 时，也应识别为 1 次点击
+    s_media = prs.slides.add_slide(blank)
+    timing_xml = """
+    <p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+      <p:tnLst><p:par><p:cTn id="1" nodeType="tmRoot"><p:childTnLst>
+        <p:seq><p:cTn id="2" nodeType="mainSeq"><p:childTnLst>
+          <p:par><p:cTn id="3" presetClass="mediacall">
+            <p:stCondLst><p:cond evt="onClick"/></p:stCondLst>
+            <p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr>
+              <p:cTn id="4"/><p:tgtEl><p:spTgt spid="99"/></p:tgtEl>
+            </p:cBhvr></p:cmd></p:childTnLst>
+          </p:cTn></p:par>
+        </p:childTnLst></p:cTn></p:seq>
+      </p:childTnLst></p:cTn></p:par></p:tnLst>
+    </p:timing>
+    """
+    s_media._element.append(etree.fromstring(timing_xml))
+    assert count_click_effects(s_media) == 1
+
+
 def test_http_convert_and_zip_download(tmp_path: Path) -> None:
     src = _create_sample_pptx(tmp_path / "deck.pptx")
     b64 = base64.b64encode(src.read_bytes()).decode("ascii")

@@ -74,10 +74,49 @@ class ConversionResult:
     slides: list[SlideSummary] = field(default_factory=list)
 
 
+def _xpath(node, expr: str):
+    """兼容 python-pptx BaseOxmlElement 与普通 lxml 节点的统一 XPath 查询。"""
+    return etree._Element.xpath(node, expr, namespaces={"p": P_NS, "a": A_NS})
+
+
 def count_click_effects(slide) -> int:
-    """统计原幻灯片中需要鼠标/翻页器单击触发的动画次数。"""
-    nodes = slide._element.xpath('.//p:timing//p:cTn[@nodeType="clickEffect"]')
-    return len(nodes)
+    """统计原幻灯片中需要鼠标/翻页器单击触发的动画与视频播放次数。"""
+    el = slide._element
+
+    # 1. 标准 clickEffect 节点
+    click_nodes = _xpath(el, './/p:timing//p:cTn[@nodeType="clickEffect"]')
+    clicks = len(click_nodes)
+
+    # 2. 主序列中未标注 clickEffect 但显式依赖 onClick 或 mediacall 的顶层步
+    main_steps = _xpath(el, './/p:timing//p:cTn[@nodeType="mainSeq"]/p:childTnLst/p:par')
+    for step in main_steps:
+        if _xpath(step, './/p:cTn[@nodeType="clickEffect"]'):
+            continue
+        has_auto = bool(
+            _xpath(step, './/p:cTn[@nodeType="withEffect" or @nodeType="afterEffect"]')
+        )
+        if has_auto:
+            continue
+        has_onclick = bool(_xpath(step, './/p:cond[@evt="onClick"]'))
+        has_mediacall = bool(_xpath(step, './/p:cTn[@presetClass="mediacall"]'))
+        if has_onclick or has_mediacall:
+            clicks += 1
+
+    # 3. 兜底检测页内视频对象（如 Keynote 导出或未显式写入 clickEffect 的单击播放视频）
+    video_pics = _xpath(el, './/p:pic[.//a:videoFile]')
+    for pic in video_pics:
+        c_nv_pr = _xpath(pic, './p:nvPicPr/p:cNvPr')
+        if not c_nv_pr:
+            continue
+        spid = c_nv_pr[0].get("id")
+        if not spid:
+            continue
+        # 若该视频已被任何 timing 节点引用（无论是自动播放还是已计入的点击/媒体调用），跳过
+        if _xpath(el, f'.//p:timing//p:spTgt[@spid="{spid}"]'):
+            continue
+        clicks += 1
+
+    return clicks
 
 
 def extract_slide_notes(slide) -> str:
@@ -339,18 +378,6 @@ def inject_click_placeholders(slide, click_count: int) -> None:
     if click_count <= 0:
         return
 
-    # 在角落添加一个 1x1pt 完全无填充无边框的透明矩形作为动画承载对象
-    placeholder = slide.shapes.add_shape(
-        MSO_SHAPE.RECTANGLE,
-        Inches(0.02),
-        Inches(0.02),
-        Inches(0.02),
-        Inches(0.02),
-    )
-    placeholder.fill.background()
-    placeholder.line.fill.background()
-    spid = str(placeholder.shape_id)
-
     timing = _p_elem("timing")
     tn_lst = etree.SubElement(timing, f"{{{P_NS}}}tnLst")
     root_par = etree.SubElement(tn_lst, f"{{{P_NS}}}par")
@@ -378,8 +405,22 @@ def inject_click_placeholders(slide, click_count: int) -> None:
     )
     main_children = etree.SubElement(main_ctn, f"{{{P_NS}}}childTnLst")
 
+    spids: list[str] = []
     next_id = 3
     for _ in range(click_count):
+        # 每次点击对应一个独立的 1x1pt 完全无填充无边框透明矩形，避免 Keynote/PPT 合并同对象构建
+        placeholder = slide.shapes.add_shape(
+            MSO_SHAPE.RECTANGLE,
+            Inches(0.02),
+            Inches(0.02),
+            Inches(0.02),
+            Inches(0.02),
+        )
+        placeholder.fill.background()
+        placeholder.line.fill.background()
+        spid = str(placeholder.shape_id)
+        spids.append(spid)
+
         par1 = etree.SubElement(main_children, f"{{{P_NS}}}par")
         ctn1 = etree.SubElement(par1, f"{{{P_NS}}}cTn", id=str(next_id), fill="hold")
         next_id += 1
@@ -433,6 +474,10 @@ def inject_click_placeholders(slide, click_count: int) -> None:
     next_lst = etree.SubElement(seq, f"{{{P_NS}}}nextCondLst")
     next_cond = etree.SubElement(next_lst, f"{{{P_NS}}}cond", evt="onNext", delay="0")
     etree.SubElement(etree.SubElement(next_cond, f"{{{P_NS}}}tgtEl"), f"{{{P_NS}}}sldTgt")
+
+    bld_lst = etree.SubElement(timing, f"{{{P_NS}}}bldLst")
+    for spid in spids:
+        etree.SubElement(bld_lst, f"{{{P_NS}}}bldP", spid=spid, grpId="0")
 
     # 移除可能存在的旧 timing 节点后再挂载
     for old in slide._element.findall(f"{{{P_NS}}}timing"):
