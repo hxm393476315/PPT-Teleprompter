@@ -80,12 +80,14 @@ def _xpath(node, expr: str):
 
 
 def count_click_effects(slide) -> int:
-    """统计原幻灯片中需要鼠标/翻页器单击触发的动画与视频播放次数。"""
+    """统计原幻灯片主序列中需要鼠标/翻页器单击触发的动画与视频播放次数。"""
     el = slide._element
 
-    # 1. 标准 clickEffect 节点
-    click_nodes = _xpath(el, './/p:timing//p:cTn[@nodeType="clickEffect"]')
-    clicks = len(click_nodes)
+    # 1. 仅统计主序列 (mainSeq) 内的标准 clickEffect，排除 interactiveSeq（鼠标点画面触发的暂停等）
+    main_seq_nodes = _xpath(el, './/p:timing//p:cTn[@nodeType="mainSeq"]')
+    clicks = 0
+    for seq in main_seq_nodes:
+        clicks += len(_xpath(seq, './/p:cTn[@nodeType="clickEffect"]'))
 
     # 2. 主序列中未标注 clickEffect 但显式依赖 onClick 或 mediacall 的顶层步
     main_steps = _xpath(el, './/p:timing//p:cTn[@nodeType="mainSeq"]/p:childTnLst/p:par')
@@ -748,15 +750,12 @@ def convert_file(
                 total_clicks += orig_clicks
 
             for sub_idx, chunk_text in enumerate(page_texts, start=1):
-                # 单页提词保留全部动画；多页提词时前 sub_total-1 次翻页已消耗对应点击，剩余放末页
-                if not opts.sync_animations:
-                    slide_clicks = 0
-                elif sub_total == 1:
-                    slide_clicks = orig_clicks
-                elif sub_idx == sub_total:
-                    slide_clicks = max(0, orig_clicks - (sub_total - 1))
-                else:
-                    slide_clicks = 0
+                # 无论单页或多页提词，都将原页的 N 次主序列点击完整保留在最后一页
+                slide_clicks = (
+                    orig_clicks
+                    if (opts.sync_animations and sub_idx == sub_total)
+                    else 0
+                )
 
                 out_slide = out_prs.slides.add_slide(blank_layout)
                 _apply_slide_background(out_slide, bg_color)

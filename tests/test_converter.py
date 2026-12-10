@@ -227,6 +227,27 @@ def test_count_click_effects_detects_video_and_mediacall(tmp_path: Path) -> None
     s_media._element.append(etree.fromstring(timing_xml))
     assert count_click_effects(s_media) == 1
 
+    # 场景 3：interactiveSeq 内的点击暂停不应计入翻页器主序列点击
+    s_interactive = prs.slides.add_slide(blank)
+    inter_xml = """
+    <p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+      <p:tnLst><p:par><p:cTn id="1" nodeType="tmRoot"><p:childTnLst>
+        <p:seq><p:cTn id="2" nodeType="mainSeq"><p:childTnLst>
+          <p:par><p:cTn id="5" presetClass="mediacall" nodeType="clickEffect">
+            <p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr>
+              <p:cTn id="6"/><p:tgtEl><p:spTgt spid="8"/></p:tgtEl>
+            </p:cBhvr></p:cmd></p:childTnLst>
+          </p:cTn></p:par>
+        </p:childTnLst></p:cTn></p:seq>
+        <p:seq><p:cTn id="8" nodeType="interactiveSeq"><p:childTnLst>
+          <p:par><p:cTn id="11" presetClass="mediacall" nodeType="clickEffect"/></p:par>
+        </p:childTnLst></p:cTn></p:seq>
+      </p:childTnLst></p:cTn></p:par></p:tnLst>
+    </p:timing>
+    """
+    s_interactive._element.append(etree.fromstring(inter_xml))
+    assert count_click_effects(s_interactive) == 1
+
 
 def test_http_convert_and_zip_download(tmp_path: Path) -> None:
     src = _create_sample_pptx(tmp_path / "deck.pptx")
